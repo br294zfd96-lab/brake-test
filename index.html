@@ -1,85 +1,7 @@
-<!DOCTYPE html>
-<html lang="ru">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Brake Detector Test</title>
-    <style>
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            background-color: #121212;
-            color: #ffffff;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            min-height: 100vh;
-            margin: 0;
-            padding: 20px;
-            box-sizing: border-box;
-            text-align: center;
-        }
-        button {
-            background-color: #007aff;
-            color: white;
-            border: none;
-            padding: 16px 32px;
-            font-size: 18px;
-            font-weight: bold;
-            border-radius: 12px;
-            margin-bottom: 20px;
-            cursor: pointer;
-            box-shadow: 0 4px 12px rgba(0,122,255,0.4);
-        }
-        button:active { background-color: #0056b3; }
-        .card {
-            background: #1e1e1e;
-            padding: 20px;
-            border-radius: 16px;
-            width: 100%;
-            max-width: 320px;
-            box-shadow: 0 4px 20px rgba(0,0,0,0.5);
-            margin-bottom: 15px;
-        }
-        .value {
-            font-size: 36px;
-            font-weight: bold;
-            color: #34c759;
-            margin: 10px 0;
-        }
-        .alert { color: #ff3b30 !important; }
-        .label { font-size: 14px; color: #8e8e93; }
-        .controls {
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-            width: 100%;
-            max-width: 320px;
-        }
-        input[type=range] { width: 100%; }
-    </style>
-</head>
-<body>
-
-    <h1>Brake Test MVP</h1>
-    <button id="startBtn">1. Включить датчики и звук</button>
-
-    <div class="card">
-        <div class="label">Замедление (Z / Y вектор)</div>
-        <div id="gValue" class="value">0.00 g</div>
-        <div id="status" class="label">Статус: Ожидание...</div>
-    </div>
-
-    <div class="controls card">
-        <div class="label">Порог срабатывания: <span id="threshVal">0.25</span> g</div>
-        <input type="range" id="threshold" min="0.1" max="0.8" step="0.05" value="0.25">
-    </div>
-
-    <script>
-        let isAudioReady = false;
+<script>
         let audioCtx = null;
         let filteredG = 0;
-        const alpha = 0.2; // Коэффициент сглаживания (Low-pass filter)
+        const alpha = 0.2; // Коэффициент сглаживания
 
         const startBtn = document.getElementById('startBtn');
         const gValueDisplay = document.getElementById('gValue');
@@ -87,34 +9,45 @@
         const thresholdInput = document.getElementById('threshold');
         const threshValDisplay = document.getElementById('threshVal');
 
-        // Обновление значения порога на экране
         thresholdInput.addEventListener('input', (e) => {
             threshValDisplay.innerText = e.target.value;
         });
 
-        // Функция генерации звукового сигнала (без сторонних файлов)
+        // Надежный генератор звука для iOS
         function playBeep() {
-            if (!audioCtx) return;
-            const osc = audioCtx.createOscillator();
-            const gain = audioCtx.createGain();
-            
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(880, audioCtx.currentTime); // Нота Ля (880 Гц)
-            
-            gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.3);
+            try {
+                if (!audioCtx) {
+                    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                }
+                
+                if (audioCtx.state === 'suspended') {
+                    audioCtx.resume();
+                }
 
-            osc.connect(gain);
-            gain.connect(audioCtx.destination);
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(880, audioCtx.currentTime); // 880 Гц
+                
+                gain.gain.setValueAtTime(0.5, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.3);
 
-            osc.start();
-            osc.stop(audioCtx.currentTime + 0.3);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+
+                osc.start(audioCtx.currentTime);
+                osc.stop(audioCtx.currentTime + 0.3);
+            } catch (e) {
+                console.error("Audio error:", e);
+            }
         }
 
-        // Запрос разрешений iOS
         startBtn.addEventListener('click', async () => {
-            // Инициализация аудиоконтекста
             audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            if (audioCtx.state === 'suspended') {
+                await audioCtx.resume();
+            }
             playBeep(); // Тестовый пик
 
             if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
@@ -131,7 +64,6 @@
                     alert('Ошибка запроса прав: ' + e);
                 }
             } else {
-                // Для устройств не на iOS 13+
                 window.addEventListener('devicemotion', handleMotion);
                 startBtn.style.display = 'none';
                 statusDisplay.innerText = "Мониторинг активен";
@@ -141,16 +73,16 @@
         let lastBeepTime = 0;
 
         function handleMotion(event) {
-            // Берем ускорение с учетом гравитации
-            const acc = event.accelerationIncludingGravity || event.acceleration;
-            if (!acc) return;
+            // ИЗМЕНЕНИЕ ЗДЕСЬ: Берем чистое ускорение (БЕЗ гравитации)
+            const acc = event.acceleration;
+            if (!acc || acc.y === null) return;
 
-            // Если телефон стоит вертикально в держателе, продольное торможение 
-            // отображается по оси Y или Z в зависимости от наклона.
-            // Берем модуль суммарной горизонтальной составляющей (без чистой Z-гравитации):
-            let rawG = (acc.y || 0) / 9.81; // Нормализуем в "g"
+            // Поскольку телефон может быть наклонен в держателе, 
+            // лучше считывать суммарный вектор по осям Y (вверх/вниз) и Z (вперед/назад).
+            // Считаем векторную сумму и переводим в g:
+            let rawG = Math.sqrt((acc.y * acc.y) + (acc.z * acc.z)) / 9.81;
 
-            // Фильтр нижних частот (отсекаем вибрации мотора и мелкие кочки)
+            // Фильтр нижних частот (отсекаем вибрации)
             filteredG = (alpha * rawG) + ((1 - alpha) * filteredG);
 
             const absG = Math.abs(filteredG);
@@ -158,12 +90,10 @@
 
             gValueDisplay.innerText = absG.toFixed(2) + " g";
 
-            // Проверка превышения порога
             if (absG > currentThreshold) {
                 gValueDisplay.classList.add('alert');
                 statusDisplay.innerText = "ТОРМОЖЕНИЕ!";
                 
-                // Ограничиваем частоту писка (не чаще 1 раза в 1.5 секунды)
                 const now = Date.now();
                 if (now - lastBeepTime > 1500) {
                     playBeep();
@@ -175,5 +105,3 @@
             }
         }
     </script>
-</body>
-</html>
