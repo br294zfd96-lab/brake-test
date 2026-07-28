@@ -1,9 +1,93 @@
-<script>
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Brake Detector Test</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: #121212;
+            color: #ffffff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+            box-sizing: border-box;
+            text-align: center;
+        }
+        button {
+            background-color: #34c759; /* Зеленый при старте */
+            color: white;
+            border: none;
+            padding: 16px 32px;
+            font-size: 18px;
+            font-weight: bold;
+            border-radius: 12px;
+            margin-bottom: 20px;
+            cursor: pointer;
+            box-shadow: 0 4px 12px rgba(52, 199, 89, 0.4);
+            transition: all 0.2s ease;
+        }
+        button.active {
+            background-color: #ff3b30; /* Красный, когда работает */
+            box-shadow: 0 4px 12px rgba(255, 59, 48, 0.4);
+        }
+        button:active { transform: scale(0.98); }
+        .card {
+            background: #1e1e1e;
+            padding: 20px;
+            border-radius: 16px;
+            width: 100%;
+            max-width: 320px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+            margin-bottom: 15px;
+        }
+        .value {
+            font-size: 36px;
+            font-weight: bold;
+            color: #34c759;
+            margin: 10px 0;
+        }
+        .alert { color: #ff3b30 !important; }
+        .label { font-size: 14px; color: #8e8e93; }
+        .controls {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            width: 100%;
+            max-width: 320px;
+        }
+        input[type=range] { width: 100%; }
+    </style>
+</head>
+<body>
+
+    <h1>Brake Test MVP</h1>
+    <button id="toggleBtn">Запустить тест</button>
+
+    <div class="card">
+        <div class="label">Замедление (Вектор)</div>
+        <div id="gValue" class="value">0.00 g</div>
+        <div id="status" class="label">Статус: Остановлено</div>
+    </div>
+
+    <div class="controls card">
+        <div class="label">Порог срабатывания: <span id="threshVal">0.25</span> g</div>
+        <input type="range" id="threshold" min="0.1" max="0.8" step="0.05" value="0.25">
+    </div>
+
+    <script>
         let audioCtx = null;
         let filteredG = 0;
-        const alpha = 0.2; // Коэффициент сглаживания
+        const alpha = 0.2;
+        let isRunning = false;
+        let lastBeepTime = 0;
 
-        const startBtn = document.getElementById('startBtn');
+        const toggleBtn = document.getElementById('toggleBtn');
         const gValueDisplay = document.getElementById('gValue');
         const statusDisplay = document.getElementById('status');
         const thresholdInput = document.getElementById('threshold');
@@ -13,13 +97,12 @@
             threshValDisplay.innerText = e.target.value;
         });
 
-        // Надежный генератор звука для iOS
+        // Воспроизведение звука
         function playBeep() {
             try {
                 if (!audioCtx) {
                     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
                 }
-                
                 if (audioCtx.state === 'suspended') {
                     audioCtx.resume();
                 }
@@ -28,7 +111,7 @@
                 const gain = audioCtx.createGain();
                 
                 osc.type = 'sine';
-                osc.frequency.setValueAtTime(880, audioCtx.currentTime); // 880 Гц
+                osc.frequency.setValueAtTime(880, audioCtx.currentTime);
                 
                 gain.gain.setValueAtTime(0.5, audioCtx.currentTime);
                 gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.3);
@@ -43,46 +126,12 @@
             }
         }
 
-        startBtn.addEventListener('click', async () => {
-            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-            if (audioCtx.state === 'suspended') {
-                await audioCtx.resume();
-            }
-            playBeep(); // Тестовый пик
-
-            if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
-                try {
-                    const permission = await DeviceMotionEvent.requestPermission();
-                    if (permission === 'granted') {
-                        window.addEventListener('devicemotion', handleMotion);
-                        startBtn.style.display = 'none';
-                        statusDisplay.innerText = "Мониторинг активен";
-                    } else {
-                        alert('Доступ к датчикам отклонен.');
-                    }
-                } catch (e) {
-                    alert('Ошибка запроса прав: ' + e);
-                }
-            } else {
-                window.addEventListener('devicemotion', handleMotion);
-                startBtn.style.display = 'none';
-                statusDisplay.innerText = "Мониторинг активен";
-            }
-        });
-
-        let lastBeepTime = 0;
-
+        // Логика обработки датчиков
         function handleMotion(event) {
-            // ИЗМЕНЕНИЕ ЗДЕСЬ: Берем чистое ускорение (БЕЗ гравитации)
             const acc = event.acceleration;
             if (!acc || acc.y === null) return;
 
-            // Поскольку телефон может быть наклонен в держателе, 
-            // лучше считывать суммарный вектор по осям Y (вверх/вниз) и Z (вперед/назад).
-            // Считаем векторную сумму и переводим в g:
             let rawG = Math.sqrt((acc.y * acc.y) + (acc.z * acc.z)) / 9.81;
-
-            // Фильтр нижних частот (отсекаем вибрации)
             filteredG = (alpha * rawG) + ((1 - alpha) * filteredG);
 
             const absG = Math.abs(filteredG);
@@ -104,4 +153,63 @@
                 statusDisplay.innerText = "Мониторинг активен";
             }
         }
+
+        // Старт мониторинга
+        async function startMonitoring() {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            if (audioCtx.state === 'suspended') {
+                await audioCtx.resume();
+            }
+            playBeep(); // Короткий звуковой сигнал подтверждения
+
+            if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+                try {
+                    const permission = await DeviceMotionEvent.requestPermission();
+                    if (permission === 'granted') {
+                        window.addEventListener('devicemotion', handleMotion);
+                        updateUI(true);
+                    } else {
+                        alert('Доступ к датчикам отклонен.');
+                    }
+                } catch (e) {
+                    alert('Ошибка доступа к датчикам: ' + e);
+                }
+            } else {
+                window.addEventListener('devicemotion', handleMotion);
+                updateUI(true);
+            }
+        }
+
+        // Остановка мониторинга
+        function stopMonitoring() {
+            window.removeEventListener('devicemotion', handleMotion);
+            updateUI(false);
+        }
+
+        // Обновление состояния кнопки и статусов
+        function updateUI(active) {
+            isRunning = active;
+            if (active) {
+                toggleBtn.innerText = "Остановить тест";
+                toggleBtn.classList.add('active');
+                statusDisplay.innerText = "Мониторинг активен";
+            } else {
+                toggleBtn.innerText = "Запустить тест";
+                toggleBtn.classList.remove('active');
+                statusDisplay.innerText = "Мониторинг остановлен";
+                gValueDisplay.innerText = "0.00 g";
+                gValueDisplay.classList.remove('alert');
+            }
+        }
+
+        // Обработка клика по единственной кнопке
+        toggleBtn.addEventListener('click', () => {
+            if (isRunning) {
+                stopMonitoring();
+            } else {
+                startMonitoring();
+            }
+        });
     </script>
+</body>
+</html>
