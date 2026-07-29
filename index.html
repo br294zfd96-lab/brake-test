@@ -67,6 +67,7 @@
             text-align: left;
         }
         input[type=range] { width: 100%; margin-top: 5px; }
+        #axisInfo { font-size: 12px; color: #555; margin-top: 10px; }
     </style>
 </head>
 <body>
@@ -75,9 +76,10 @@
     <button id="toggleBtn">Запустить тест</button>
 
     <div class="card" id="mainCard">
-        <div class="label">Замедление (Вектор)</div>
+        <div class="label">Замедление (Ось Y+)</div>
         <div id="gValue" class="value">0.00 g</div>
         <div id="status" class="label">Статус: Остановлено</div>
+        <div id="axisInfo">Держите телефон ВЕРТИКАЛЬНО камерой вперед</div>
     </div>
 
     <div class="controls card">
@@ -95,7 +97,7 @@
     <script>
         let audioCtx = null;
         let filteredG = 0;
-        const alpha = 0.2;
+        const alpha = 0.3; // Чуть увеличили сглаживание
         let isRunning = false;
         let lastBeepTime = 0;
         let mirrorTimer = null;
@@ -115,11 +117,10 @@
         mirrorInput.addEventListener('input', (e) => {
             mirrorValDisplay.innerText = e.target.value;
             if (isRunning) {
-                resetMirrorTimer(); // Перезапускаем таймер с новым интервалом
+                resetMirrorTimer();
             }
         });
 
-        // 1. Звук торможения (высокий резкий пик)
         function playBrakeBeep() {
             try {
                 ensureAudioContext();
@@ -127,7 +128,7 @@
                 const gain = audioCtx.createGain();
                 
                 osc.type = 'sine';
-                osc.frequency.setValueAtTime(880, audioCtx.currentTime); // 880 Гц
+                osc.frequency.setValueAtTime(880, audioCtx.currentTime);
                 
                 gain.gain.setValueAtTime(0.6, audioCtx.currentTime);
                 gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.3);
@@ -142,13 +143,11 @@
             }
         }
 
-        // 2. Звук напоминания о зеркале (мягкий двухтональный дзинь-дзинь)
         function playMirrorBeep() {
             try {
                 ensureAudioContext();
                 const now = audioCtx.currentTime;
                 
-                // Первый тон
                 const osc1 = audioCtx.createOscillator();
                 const gain1 = audioCtx.createGain();
                 osc1.type = 'sine';
@@ -160,7 +159,6 @@
                 osc1.start(now);
                 osc1.stop(now + 0.15);
 
-                // Второй тон (чуть выше)
                 const osc2 = audioCtx.createOscillator();
                 const gain2 = audioCtx.createGain();
                 osc2.type = 'sine';
@@ -186,7 +184,6 @@
             }
         }
 
-        // Таймер для зеркал
         function resetMirrorTimer() {
             if (mirrorTimer) clearInterval(mirrorTimer);
             const intervalMs = parseInt(mirrorInput.value) * 1000;
@@ -208,19 +205,31 @@
             }, intervalMs);
         }
 
+        // --- НОВАЯ ЛОГИКА ОБРАБОТКИ ---
         function handleMotion(event) {
             const acc = event.acceleration;
             if (!acc || acc.y === null) return;
 
-            let rawG = Math.sqrt((acc.y * acc.y) + (acc.z * acc.z)) / 9.81;
-            filteredG = (alpha * rawG) + ((1 - alpha) * filteredG);
+            // 1. Берем только ось Y (вдоль телефона). 
+            // При торможении (если телефон вертикально камерой вперед) телефон инерцией тянет ВПЕРЕД.
+            // Датчик ловит это как ПОЛОЖИТЕЛЬНОЕ ускорение по оси Y.
+            let currentRawYG = acc.y / 9.81;
 
-            const absG = Math.abs(filteredG);
+            // 2. Сглаживаем только положительные значения (торможение)
+            if (currentRawYG > 0) {
+                filteredG = (alpha * currentRawYG) + ((1 - alpha) * filteredG);
+            } else {
+                // Если движение назад (разгон) или покоя, быстро сбрасываем фильтр
+                filteredG = (alpha * 0) + ((1 - alpha) * filteredG);
+            }
+
             const currentThreshold = parseFloat(thresholdInput.value);
 
-            gValueDisplay.innerText = absG.toFixed(2) + " g";
+            // Отображаем только торможение (положительные значения), разгон показываем как 0.00
+            gValueDisplay.innerText = (filteredG > 0.02 ? filteredG.toFixed(2) : "0.00") + " g";
 
-            if (absG > currentThreshold) {
+            // 3. Сработка только на превышение положительного порога
+            if (filteredG > currentThreshold) {
                 gValueDisplay.classList.add('alert-brake');
                 statusDisplay.innerText = "ТОРМОЖЕНИЕ!";
                 statusDisplay.className = "label alert-brake";
@@ -229,7 +238,7 @@
                 if (now - lastBeepTime > 1500) {
                     playBrakeBeep();
                     lastBeepTime = now;
-                    resetMirrorTimer(); // Сбрасываем таймер зеркал при торможении
+                    resetMirrorTimer(); // Сбрасываем таймер зеркал
                 }
             } else {
                 gValueDisplay.classList.remove('alert-brake');
@@ -239,6 +248,7 @@
                 }
             }
         }
+        // ---------------------------------
 
         async function startMonitoring() {
             if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
@@ -286,6 +296,7 @@
                 statusDisplay.className = "label";
                 gValueDisplay.innerText = "0.00 g";
                 gValueDisplay.className = "value";
+                filteredG = 0; // Сброс фильтра при остановке
             }
         }
 
